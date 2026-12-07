@@ -1,0 +1,181 @@
+---
+title: "DEseq analysis"
+output: html_document
+date: "2026-06-19"
+---
+
+### Setup
+
+```{r setup, include=FALSE}
+#define working directory
+wd <- "/Users/ellamessner/Desktop/Amsalem_Lab/Sugar_JH_Experiment/Manuscript/code_test"
+
+#set working directory
+knitr::opts_knit$set(root.dir = wd)
+
+#load packages
+library(BiocManager) 
+library(ggplot2) 
+library(dplyr) 
+library(pheatmap)
+library(tximport)
+library(tximportData)
+library(DESeq2)
+library(pairwiseAdonis)
+library(vegan)
+
+```
+
+### Make gene counts matrix
+
+```{r}
+filenames <- Sys.glob("*genes.results")
+tx=tximport(filenames, type="rsem", txIn=FALSE, txOut=FALSE)
+head(tx$counts, 50)
+write.csv(tx, file="GeneCountMatrix.csv")
+```
+
+### Filter out genes with fewer than 20 total reads across samples
+
+Results in 1923 genes being removed, 11002 remaining
+
+```{r}
+#remove genes with fewer than 20 total reads
+keep <- rowSums(tx$counts) >= 20
+tx$counts <- tx$counts[keep, ]
+tx$length <- tx$length[keep, ]
+tx$abundance <- tx$abundance[keep, ]
+
+#number of genes remaining
+nrow(tx$counts)
+
+#number of genes removed
+sum(!keep)
+```
+
+### Read in design file
+
+```{r}
+#read in design file 
+design <- read.csv("design.csv")
+
+#convert to data frame
+as.data.frame(design)
+
+#convert columns to factors
+design$eggs <- as.factor(design$eggs)
+design$treatment <- as.factor(design$treatment)
+design$source_colony <- as.factor(design$source_colony)
+
+```
+
+
+### Construct DEseq dataset
+
+```{r}
+#build DEseq dataset
+deseq <- DESeqDataSetFromTximport(tx, colData=design, design = ~ treatment)
+
+#differential expression analysis
+dds <- DESeq(deseq)
+
+#extract results
+res <- results(dds)
+
+#normalize counts
+norm_counts <- counts(dds, normalized=TRUE)
+write.csv(norm_counts, file="normalized_counts.csv")
+
+```
+
+### Create pairwise lists of differentially expressed genes
+
+```{r}
+#20% vs 60% DEGs
+low_vs_high <- results(dds, contrast=c("treatment", "low", "high"))
+write.csv(low_vs_high,"low_vs_high.csv")
+#79 DEGs
+
+#20%+solvent vs 20%+JH DEGs
+lowsolvent_vs_lowjh <- results(dds, contrast=c("treatment", "low.solvent", "low.JH"))
+write.csv(lowsolvent_vs_lowjh,"lowsolvent_vs_lowjh.csv")
+#2668 DEGs
+
+#20% vs 20%+solvent DEGs
+low_vs_lowsolv <- results(dds, contrast=c("treatment", "low", "low.solvent"))
+write.csv(low_vs_lowsolv,"low_vs_lowsolv.csv")
+#352 DEGs
+
+#60% vs 20%+solvent DEGs
+high_vs_lowsolvent <- results(dds, contrast=c("treatment", "high", "low.solvent"))
+write.csv(high_vs_lowsolvent,"high_vs_lowsolvent.csv")
+#3175 genes differentially expressed
+
+#60% vs 20%+JH DEGs
+high_vs_lowJH <- results(dds, contrast=c("treatment", "high", "low.JH"))
+write.csv(high_vs_lowJH,"high_vs_lowJH.csv")
+#4 genes differentially expressed
+
+#20% vs 20%+JH DEGs
+low_vs_lowJH <- results(dds, contrast=c("treatment", "low", "low.JH"))
+write.csv(low_vs_lowJH,"low_vs_lowJH.csv")
+#0 genes differentially expressed
+```
+
+### Principal component analysis
+
+```{r}
+#rlog transform data
+rld <- rlog(dds, blind=TRUE)
+
+#construct pca based on top 500 genes. Colors indicate treatment, shapes indicate whether eggs were laid in the cage.
+pca_treatment <- plotPCA(rld, intgroup=c("treatment"), returnValue(TRUE), ntop=500)
+ggplot(pca_treatment, aes(
+  x = PC1,
+  y = PC2,
+  color = treatment,
+  shape = eggs
+)) +
+  geom_point(size = 3)
+
+
+#construct pca based on top 500 genes. Colors indicate colony ID
+pca_colony <- plotPCA(rld, intgroup=c("source_colony"), returnValue(FALSE), ntop=500)
+pca_colony
+```
+
+### Construct heatmap of gene expression
+```{r}
+#define genes in JH biosynthesis pathway
+jh_genes <- c("LOC100741150", "LOC100747910", "LOC100742345", "LOC100746066", "LOC100744094", "LOC100743984", "LOC100747232", "LOC100747227", "LOC100749317", "LOC100748684", "LOC100747302", "LOC100742025", "LOC100741907", "LOC100743402", "LOC100744980", "LOC100748241", "LOC100741407")
+
+#extract normalized, rlog transformed count data for JH genes
+jh_trans_counts <- assay(rld)[jh_genes, ]
+
+#extract treatment assignments
+treatment_ind <- colData(rld)$treatment
+
+#order samples by treatment
+treatment_order <- c("high", "low", "low+solvent", "low+JH")
+sample_order <- order(match (treatment_ind, treatment_order))
+mat_ordered <- jh_trans_counts[,sample_order]
+
+# Scale expression values row-wise using Z-scores
+mat_scaled_ind <- t(scale(t(mat_ordered)))
+
+#build heatmap
+breaks <- seq(-3, 3, length.out = 101)
+pheatmap(
+  mat_scaled_ind,
+  breaks=breaks,
+  cluster_rows = FALSE,
+  cluster_cols = FALSE,
+  scale = "none",
+  show_rownames =,
+  fontsize_row = 8,
+  color = colorRampPalette(c("blue", "white", "red"))(100)
+)
+
+
+
+```
