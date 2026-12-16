@@ -136,7 +136,11 @@ ggplot(pca_treatment, aes(
   color = treatment,
   shape = eggs
 )) +
-  geom_point(size = 3)
+  geom_point(size = 3) +
+  labs(
+    x=paste0("PC1: 41% variance"),
+    y=paste0("PC2: 17% variance")
+  )
 
 
 #construct pca based on top 500 genes. Colors indicate colony ID
